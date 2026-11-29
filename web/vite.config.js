@@ -1,13 +1,14 @@
-// vite.config.js
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
-import tailwindcss from '@tailwindcss/vite';
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
 
 export default defineConfig({
-  plugins: [react(),tailwindcss()],
+  plugins: [react()],
+  base: './',
   build: {
-    outDir: '../html', // build dans le dossier html de ta ressource
+    outDir: '../html',
     emptyOutDir: true,
   },
-  base: './', // important pour le routing en mode file:// ou sur FiveM
-})
+  test: {
+    environment: 'node',
+  },
+});

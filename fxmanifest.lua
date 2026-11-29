@@ -1,41 +1,58 @@
 fx_version 'cerulean'
 game 'gta5'
+lua54 'yes'
 
 author 'Skulrag <skulragpro@gmail.com>'
-description 'Skulrag\'s trucker job'
-version '1.0.0'
+description 'Skulrag races: legal & ghost (illegal) races tablet'
+version '2.0.0'
 
 ui_page 'html/index.html'
 
 files {
     'html/index.html',
-    'html/assets/*'
+    'html/assets/*',
 }
 
-shared_script {
+shared_scripts {
     '@ox_lib/init.lua',
-    '@qbx_core/modules/lib.lua'
+    'config/shared.lua',
+    'shared/locale.lua',
+    'shared/logic.lua',
+    'bridge/registry.lua',
 }
 
 client_scripts {
-	'@qbx_core/modules/playerdata.lua',
-	'client/*.lua'
+    'bridge/drivers/qbx/client.lua',
+    'bridge/loader.lua',
+    'client/utils.lua',
+    'client/preview.lua',
+    'client/race.lua',
+    'client/main.lua',
 }
 
 server_scripts {
-	'@oxmysql/lib/MySQL.lua',
-	'config/server.lua',
-	'server/*.lua'
+    '@oxmysql/lib/MySQL.lua',
+    'config/server.lua',
+    'bridge/drivers/qbx/server.lua',
+    'bridge/loader.lua',
+    'server/db.lua',
+    'server/main.lua',
+    'server/profiles.lua',
+    'server/routes.lua',
+    'server/races.lua',
+    'server/history.lua',
+    'server/manage.lua',
+    'server/session.lua',
+    'server/commands.lua',
 }
 
-
 escrow_ignore {
-	'config/server.lua',
-	'locales/*.json'
+    'config/*.lua',
+    'bridge/**/*.lua',
+    'shared/locale.lua',
 }
 
 dependencies {
-	'qbx_core',
-	'ox_lib',
-	'oxmysql'
+    'ox_lib',
+    'oxmysql',
 }
