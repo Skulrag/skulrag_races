@@ -10,15 +10,15 @@ const coord = (v) => (typeof v === 'number' ? v.toFixed(2) : '—');
 
 export default function RouteDetailPage() {
   const { t } = useTranslation();
-  const { mode, params, go, previewId, setPreview, locale } = useApp();
-  const route = useRpc('route:get', { mode, id: params.id }, [mode, params.id]);
+  const { params, go, previewId, setPreview, locale } = useApp();
+  const route = useRpc('route:get', { id: params.id }, [params.id]);
   const [run, busy] = useAction();
   const [selected, setSelected] = useState([]);
   const [moveNumber, setMoveNumber] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [previewBusy, setPreviewBusy] = useState(false);
 
-  const back = () => (mode === 'illegal' ? go('manage', { tab: 'routes' }) : go('routes'));
+  const back = () => go('routes');
 
   if (route.error) return <ErrorState code={route.error} onRetry={route.reload} />;
   if (!route.data) return <Loader />;
@@ -27,7 +27,7 @@ export default function RouteDetailPage() {
   const previewing = previewId === r.id;
 
   const mutate = async (name, extra = {}, success = 'route.saved') => {
-    const res = await run(() => rpc(name, { mode, id: r.id, ...extra }), success);
+    const res = await run(() => rpc(name, { id: r.id, ...extra }), success);
     if (res.ok) route.setData(res.data);
     return res;
   };

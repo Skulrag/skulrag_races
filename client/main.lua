@@ -100,8 +100,8 @@ RegisterNUICallback('preview', function(body, cb)
     cb({ ok = true, data = { activeId = Preview.activeId() } })
 end)
 
-RegisterNetEvent('skulrag_races:client:racesChanged', function(mode)
-    if isOpen then SendNUIMessage({ action = 'racesChanged', data = mode }) end
+RegisterNetEvent('skulrag_races:client:racesChanged', function()
+    if isOpen then SendNUIMessage({ action = 'racesChanged' }) end
 end)
 
 -- Opening the tablet from an item: see README (ox_inventory `client.export = 'skulrag_races.openTablet'`).

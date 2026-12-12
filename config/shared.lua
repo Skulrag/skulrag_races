@@ -19,20 +19,17 @@ Config.UI = {
     -- Main accent color. Every shade (50 → 950) is derived from it by the UI.
     -- Replace with any hex color (e.g. '#3b82f6' for blue) to re-theme the whole tablet.
     accentColor = '#22c55e',
-    legalDomain = 'races.ls',
-    illegalDomain = 'ghost-races.onion',
+    domain = 'races.ls',        -- fake domain shown in the tablet address bar
 }
 
-Config.Illegal = {
-    -- Item required to see the "Courses fantômes" button. false = no item needed, button always shown.
-    accessItem = 'ghost_usb',
-    -- Minutes the illegal section stays unlocked after a correct PIN (refreshed on every action).
-    unlockMinutes = 10,
-    -- Wrong PIN attempts allowed before a temporary lockout.
-    maxPinAttempts = 3,
-    pinLockoutSeconds = 60,
+-- Ghost races ("Courses fantômes"): any organizer can protect a race with a PIN when planning it.
+-- Other players see the race blurred until they enter the PIN (organizer and participants always see it).
+Config.GhostRaces = {
     pinMinLength = 4,
     pinMaxLength = 8,
+    -- Wrong PIN attempts allowed before a temporary lockout (per player, all races combined).
+    maxPinAttempts = 3,
+    pinLockoutSeconds = 60,
 }
 
 Config.Profiles = {
@@ -41,8 +38,7 @@ Config.Profiles = {
 }
 
 Config.Routes = {
-    maxPerPlayer = 10,          -- legal routes per player
-    maxIllegal = 50,            -- total illegal routes (shared between managers)
+    maxPerPlayer = 10,          -- routes per player
     nameMaxLength = 40,
     maxCheckpoints = 100,
 }

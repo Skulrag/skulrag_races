@@ -28,7 +28,7 @@ local function hudState(state, extra)
         visible = true,
         raceId = state.id,
         name = state.name,
-        mode = state.mode,
+        ghost = state.ghost,
         phase = state.phase,
         type = state.type,
         lap = nextPoint and nextPoint.lap or state.laps,
@@ -107,7 +107,7 @@ local function newState(payload)
     local route = { start = payload.start, checkpoints = payload.checkpoints }
     return {
         id = payload.id,
-        mode = payload.mode,
+        ghost = payload.ghost == true,
         name = payload.name,
         type = payload.type,
         laps = payload.laps,

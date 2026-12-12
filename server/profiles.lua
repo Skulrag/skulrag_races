@@ -1,22 +1,21 @@
--- Racer profiles. Legal and illegal profiles are fully separate (one of each per character).
--- Identity is never sent to the UI: players are only known by their pseudo.
+-- Racer profiles (one per character). Identity is never sent to the UI: players are only known by their pseudo.
+--
+-- The `mode` column is a leftover of v2.0 (legal / illegal profiles). Since v2.1 every profile, route and
+-- race is written with mode 'legal'; rows of the old illegal section are kept in the database but ignored.
 
 Profiles = {}
 
-function Profiles.get(identifier, mode)
+Profiles.MODE = 'legal'
+
+function Profiles.get(identifier)
     return MySQL.single.await(
-        'SELECT * FROM `skulrag_races_profiles` WHERE `identifier` = ? AND `mode` = ?', { identifier, mode })
+        'SELECT * FROM `skulrag_races_profiles` WHERE `identifier` = ? AND `mode` = ?', { identifier, Profiles.MODE })
 end
 
-function Profiles.getById(id, mode)
-    return MySQL.single.await('SELECT * FROM `skulrag_races_profiles` WHERE `id` = ? AND `mode` = ?', { id, mode })
-end
-
---- Returns the profile or fails. Banned illegal profiles fail unless allowBanned.
-function Profiles.require(ctx, mode, allowBanned)
-    local profile = Profiles.get(ctx.identifier, mode)
+--- Returns the player's profile or fails with 'no_profile'.
+function Profiles.require(ctx)
+    local profile = Profiles.get(ctx.identifier)
     if not profile then Fail('no_profile') end
-    if not allowBanned and mode == 'illegal' and RaceLogic.isBanned(profile, Utils.now()) then Fail('banned') end
     return profile
 end
 
@@ -45,49 +44,76 @@ function Profiles.stats(profileId)
     }
 end
 
-function Profiles.banInfo(profile)
-    local now = Utils.now()
-    local banned = RaceLogic.isBanned(profile, now)
-    return {
-        banned = banned,
-        permanent = banned and (profile.banned_permanent == 1 or profile.banned_permanent == true),
-        bannedUntil = banned and tonumber(profile.banned_until) or nil,
-        reason = banned and profile.ban_reason or nil,
-    }
-end
-
 function Profiles.serialize(profile, withStats)
     if not profile then return nil end
     local out = {
         id = profile.id,
         pseudo = profile.pseudo,
-        mode = profile.mode,
         createdAt = tonumber(profile.created_at),
     }
     if withStats then out.stats = Profiles.stats(profile.id) end
-    if profile.mode == 'illegal' then out.ban = Profiles.banInfo(profile) end
     return out
 end
 
-RPC.register('profile:get', function(ctx, data)
-    Access.requireMode(ctx, data.mode)
-    return Profiles.serialize(Profiles.get(ctx.identifier, data.mode), true)
+RPC.register('profile:get', function(ctx)
+    return Profiles.serialize(Profiles.get(ctx.identifier), true)
 end)
 
 RPC.register('profile:create', function(ctx, data)
-    Access.requireMode(ctx, data.mode)
     local pseudo, e = RaceLogic.validatePseudo(data.pseudo, Config.Profiles)
     if not pseudo then Fail(e) end
 
-    return Utils.withLock('profile:' .. data.mode, function()
-        if Profiles.get(ctx.identifier, data.mode) then Fail('profile_exists') end
+    return Utils.withLock('profile:create', function()
+        if Profiles.get(ctx.identifier) then Fail('profile_exists') end
         local taken = MySQL.scalar.await(
-            'SELECT 1 FROM `skulrag_races_profiles` WHERE `mode` = ? AND `pseudo` = ?', { data.mode, pseudo })
+            'SELECT 1 FROM `skulrag_races_profiles` WHERE `mode` = ? AND `pseudo` = ?', { Profiles.MODE, pseudo })
         if taken then Fail('pseudo_taken') end
 
         MySQL.insert.await([[
             INSERT INTO `skulrag_races_profiles` (`identifier`, `mode`, `pseudo`, `created_at`) VALUES (?, ?, ?, ?)
-        ]], { ctx.identifier, data.mode, pseudo, Utils.now() })
-        return Profiles.serialize(Profiles.get(ctx.identifier, data.mode), true)
+        ]], { ctx.identifier, Profiles.MODE, pseudo, Utils.now() })
+        return Profiles.serialize(Profiles.get(ctx.identifier), true)
     end)
+end)
+
+--- Races organized by the player (every status), newest first, paginated.
+RPC.register('profile:organized', function(ctx, data)
+    Profiles.require(ctx)
+    local pageSize = Config.History.pageSize
+    local page = math.max(1, RaceLogic.toInt(data.page) or 1)
+
+    local total = MySQL.scalar.await(
+        'SELECT COUNT(*) FROM `skulrag_races_events` WHERE `mode` = ? AND `organizer` = ?',
+        { Profiles.MODE, ctx.identifier }) or 0
+    local pages = math.max(1, math.ceil(total / pageSize))
+    if page > pages then page = pages end
+
+    local rows = MySQL.query.await([[
+        SELECT r.`id`, r.`route_name`, r.`status`, r.`scheduled_at`, r.`finished_at`, r.`race_type`, r.`laps`,
+            r.`cashprize_total`, r.`ghost`, r.`pin`,
+            (SELECT COUNT(*) FROM `skulrag_races_entries` e WHERE e.`race_id` = r.`id`) AS participants
+        FROM `skulrag_races_events` r
+        WHERE r.`mode` = ? AND r.`organizer` = ?
+        ORDER BY r.`scheduled_at` DESC, r.`id` DESC
+        LIMIT ? OFFSET ?
+    ]], { Profiles.MODE, ctx.identifier, pageSize, (page - 1) * pageSize }) or {}
+
+    local items = {}
+    for _, r in ipairs(rows) do
+        local ghost = r.ghost == 1 or r.ghost == true
+        items[#items + 1] = {
+            id = r.id,
+            routeName = r.route_name,
+            status = r.status,
+            scheduledAt = tonumber(r.scheduled_at),
+            finishedAt = tonumber(r.finished_at),
+            type = r.race_type,
+            laps = r.laps,
+            cashprizeTotal = tonumber(r.cashprize_total) or 0,
+            participants = tonumber(r.participants) or 0,
+            ghost = ghost,
+            pin = ghost and r.pin or nil,
+        }
+    end
+    return { items = items, total = total, page = page, pages = pages, pageSize = pageSize }
 end)

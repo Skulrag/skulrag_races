@@ -146,13 +146,6 @@ function RaceLogic.livePositions(progress)
     return positions
 end
 
-function RaceLogic.isBanned(profile, nowMs)
-    if not profile then return false end
-    if profile.banned_permanent == 1 or profile.banned_permanent == true then return true end
-    local untilMs = tonumber(profile.banned_until)
-    return untilMs ~= nil and untilMs > nowMs
-end
-
 -- Validation -----------------------------------------------------------------------------------
 
 function RaceLogic.validatePseudo(pseudo, cfg)

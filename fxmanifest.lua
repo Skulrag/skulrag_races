@@ -3,8 +3,8 @@ game 'gta5'
 lua54 'yes'
 
 author 'Skulrag <skulragpro@gmail.com>'
-description 'Skulrag races: legal & ghost (illegal) races tablet'
-version '2.0.0'
+description 'Skulrag races: races tablet (routes, planning, ghost races with PIN, history, profiles)'
+version '2.1.0'
 
 ui_page 'html/index.html'
 
@@ -41,9 +41,7 @@ server_scripts {
     'server/routes.lua',
     'server/races.lua',
     'server/history.lua',
-    'server/manage.lua',
     'server/session.lua',
-    'server/commands.lua',
 }
 
 escrow_ignore {

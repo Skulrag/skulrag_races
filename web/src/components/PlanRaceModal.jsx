@@ -4,12 +4,13 @@ import { useAction, useApp } from '../lib/app.js';
 import { rpc } from '../lib/nui.js';
 import { cashprizeTotal, formatMoney, fromLocalInput, toLocalInput } from '../lib/format.js';
 import { Button, Field, Modal } from './ui.jsx';
+import Icon from './Icon.jsx';
 
 const toInt = (v) => (v === '' || v === null || v === undefined ? null : parseInt(v, 10));
 
 export default function PlanRaceModal({ route, onClose, onPlanned }) {
   const { t } = useTranslation();
-  const { mode, session, locale } = useApp();
+  const { session, locale } = useApp();
   const limits = session.limits;
   const [run, busy] = useAction();
   const [form, setForm] = useState(() => ({
@@ -19,6 +20,8 @@ export default function PlanRaceModal({ route, onClose, onPlanned }) {
     maxParticipants: '',
     pointsMinPlace: 3,
     cashprizes: [],
+    ghost: false,
+    pin: '',
   }));
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -34,7 +37,6 @@ export default function PlanRaceModal({ route, onClose, onPlanned }) {
   const submit = async (e) => {
     e.preventDefault();
     const res = await run(() => rpc('race:plan', {
-      mode,
       routeId: route.id,
       scheduledAt: fromLocalInput(form.date),
       type: form.type,
@@ -42,6 +44,8 @@ export default function PlanRaceModal({ route, onClose, onPlanned }) {
       maxParticipants: toInt(form.maxParticipants),
       pointsMinPlace: toInt(form.pointsMinPlace),
       cashprizes: form.cashprizes.map((l) => ({ position: toInt(l.position), amount: toInt(l.amount) })),
+      ghost: form.ghost,
+      pin: form.ghost ? form.pin : null,
     }), 'plan.success');
     if (res.ok) onPlanned(res.data);
   };
@@ -75,6 +79,27 @@ export default function PlanRaceModal({ route, onClose, onPlanned }) {
             <input type="number" className="input" min={1} max={toInt(form.maxParticipants) || limits.maxParticipants} required
               value={form.pointsMinPlace} onChange={set('pointsMinPlace')} />
           </Field>
+        </div>
+
+        <div className={`ghost-option ${form.ghost ? 'on' : ''}`}>
+          <label className="switch">
+            <input type="checkbox" checked={form.ghost} onChange={(e) => setForm((f) => ({ ...f, ghost: e.target.checked }))} />
+            <span className="switch-track"><span className="switch-thumb" /></span>
+            <span className="switch-label">
+              <Icon name="ghost" size={16} />
+              <span>
+                <strong>{t('plan.ghost')}</strong>
+                <span className="field-hint">{t('plan.ghost_hint')}</span>
+              </span>
+            </span>
+          </label>
+          {form.ghost && (
+            <Field label={t('plan.pin')} hint={t('plan.pin_hint', { min: limits.pinMin, max: limits.pinMax })}>
+              <input className="input pin-input" inputMode="numeric" autoComplete="off" required
+                minLength={limits.pinMin} maxLength={limits.pinMax} pattern={`\\d{${limits.pinMin},${limits.pinMax}}`}
+                value={form.pin} onChange={(e) => setForm((f) => ({ ...f, pin: e.target.value.replace(/\D/g, '') }))} />
+            </Field>
+          )}
         </div>
 
         <div className="cashprizes">

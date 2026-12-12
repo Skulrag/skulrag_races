@@ -3,9 +3,10 @@ import { useTranslation } from 'react-i18next';
 import { useAction, useApp, useRpc } from '../lib/app.js';
 import { rpc } from '../lib/nui.js';
 import { formatDate, formatMoney, formatTime } from '../lib/format.js';
-import { Button, ErrorState, Field, Loader, PageHeader, StatCard } from '../components/ui.jsx';
+import { Badge, Button, Empty, ErrorState, Field, Loader, PageHeader, Pagination, StatCard } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
-import { BanCard } from '../components/BannedNotice.jsx';
+
+const STATUS_TONES = { scheduled: 'neutral', staging: 'warning', running: 'live', finished: 'accent', canceled: 'danger' };
 
 export function ProfileStats({ profile }) {
   const { t } = useTranslation();
@@ -25,22 +26,22 @@ export function ProfileStats({ profile }) {
 
 function RegisterForm({ onCreated }) {
   const { t } = useTranslation();
-  const { mode, session } = useApp();
+  const { session } = useApp();
   const [pseudo, setPseudo] = useState('');
   const [run, busy] = useAction();
   const { pseudoMin, pseudoMax } = session.limits;
 
   const submit = async (e) => {
     e.preventDefault();
-    const res = await run(() => rpc('profile:create', { mode, pseudo }));
+    const res = await run(() => rpc('profile:create', { pseudo }));
     if (res.ok) onCreated(res.data);
   };
 
   return (
     <div className="register glass-card">
-      <span className="register-icon"><Icon name={mode === 'illegal' ? 'ghost' : 'user'} size={30} /></span>
+      <span className="register-icon"><Icon name="user" size={30} /></span>
       <h2>{t('profile.register_title')}</h2>
-      <p className="muted">{mode === 'illegal' ? t('profile.register_text_illegal') : t('profile.register_text')}</p>
+      <p className="muted">{t('profile.register_text')}</p>
       <form className="form" onSubmit={submit}>
         <Field label={t('common.pseudo')} hint={t('profile.pseudo_hint', { min: pseudoMin, max: pseudoMax })}>
           <input className="input" value={pseudo} minLength={pseudoMin} maxLength={pseudoMax} required autoFocus
@@ -48,22 +49,79 @@ function RegisterForm({ onCreated }) {
         </Field>
         <Button type="submit" icon="check" busy={busy}>{t('profile.register')}</Button>
       </form>
-      <p className="muted small">{t('profile.separate')}</p>
     </div>
+  );
+}
+
+function OrganizedRaces() {
+  const { t } = useTranslation();
+  const { go, locale, refreshKey } = useApp();
+  const [page, setPage] = useState(1);
+  const list = useRpc('profile:organized', { page }, [page, refreshKey]);
+  const data = list.data;
+
+  return (
+    <section className="section">
+      <h2 className="section-title">{t('profile.organized_title')}</h2>
+      {list.error && <ErrorState code={list.error} onRetry={list.reload} />}
+      {!list.error && !data && <Loader />}
+      {data && (data.items.length === 0 ? <Empty icon="calendar">{t('profile.organized_empty')}</Empty> : (
+        <>
+          <div className="table-wrap glass-card">
+            <table className="table clickable">
+              <thead>
+                <tr>
+                  <th>{t('common.date')}</th>
+                  <th>{t('common.route')}</th>
+                  <th>{t('common.type')}</th>
+                  <th>{t('common.participants')}</th>
+                  <th>{t('common.cashprize')}</th>
+                  <th>{t('profile.status')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map((r) => {
+                  const finished = r.status === 'finished';
+                  return (
+                    <tr key={r.id} className={finished ? '' : 'static'}
+                      onClick={() => (finished ? go('race', { id: r.id }) : r.status !== 'canceled' && go('races'))}>
+                      <td>{formatDate(r.finishedAt || r.scheduledAt, locale)}</td>
+                      <td>
+                        <strong>{r.routeName}</strong>
+                        {r.ghost && (
+                          <span className="ghost-mark" title={t('ghost.badge')}>
+                            <Icon name="ghost" size={14} />{r.pin && <code>{r.pin}</code>}
+                          </span>
+                        )}
+                      </td>
+                      <td>{r.type === 'lap' ? `${t('common.lap')} · ${t('common.laps', { count: r.laps })}` : t('common.sprint')}</td>
+                      <td>{r.participants}</td>
+                      <td>{r.cashprizeTotal ? formatMoney(r.cashprizeTotal, locale) : t('common.none')}</td>
+                      <td><Badge tone={STATUS_TONES[r.status] || 'neutral'}>{t(`status.${r.status}`)}</Badge></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <Pagination page={data.page} pages={data.pages} onChange={setPage} />
+        </>
+      ))}
+    </section>
   );
 }
 
 export default function ProfilePage() {
   const { t } = useTranslation();
-  const { mode, locale, setSession, toast } = useApp();
-  const profile = useRpc('profile:get', { mode }, [mode]);
+  const { locale, setSession, toast } = useApp();
+  const profile = useRpc('profile:get', {});
 
   if (profile.error) return <ErrorState code={profile.error} onRetry={profile.reload} />;
   if (profile.loading && !profile.data) return <Loader />;
 
   const onCreated = (p) => {
     profile.setData(p);
-    if (mode === 'legal') setSession((s) => ({ ...s, legal: { ...s.legal, profile: p } }));
+    setSession((s) => ({ ...s, profile: p }));
     toast('success', t('profile.created', { pseudo: p.pseudo }));
   };
 
@@ -72,7 +130,7 @@ export default function ProfilePage() {
 
   return (
     <div className="page">
-      <PageHeader title={mode === 'illegal' ? t('profile.title_illegal') : t('profile.title')} />
+      <PageHeader title={t('profile.title')} />
       <div className="profile-hero glass-card">
         <span className="avatar">{p.pseudo.slice(0, 2).toUpperCase()}</span>
         <div>
@@ -80,8 +138,8 @@ export default function ProfilePage() {
           <span className="muted">{t('profile.member_since', { date: formatDate(p.createdAt, locale) })}</span>
         </div>
       </div>
-      {p.ban && p.ban.banned && <BanCard ban={p.ban} />}
       <ProfileStats profile={p} />
+      <OrganizedRaces />
     </div>
   );
 }

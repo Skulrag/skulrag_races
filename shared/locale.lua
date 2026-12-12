@@ -17,7 +17,6 @@ Locales.fr = {
     finish_label = 'Arrivée',
     lap = 'Tour %s/%s',
     no_access = 'Accès refusé.',
-    banned_from_race = 'Vous avez été retiré des courses fantômes.',
     must_be_in_vehicle = 'Vous devez être dans un véhicule.',
 }
 
@@ -38,7 +37,6 @@ Locales.en = {
     finish_label = 'Finish',
     lap = 'Lap %s/%s',
     no_access = 'Access denied.',
-    banned_from_race = 'You have been removed from ghost races.',
     must_be_in_vehicle = 'You must be in a vehicle.',
 }
 

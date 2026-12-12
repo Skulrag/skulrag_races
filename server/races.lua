@@ -4,6 +4,9 @@
 --            -> running (organizer pressed "Lancer le départ": countdown then GO) -> finished
 --            scheduled|staging -> canceled
 -- The organizer can end a running race at any time: unfinished participants are DNF (time 0, no points).
+--
+-- Ghost races: protected by a PIN chosen by the organizer. Until a player enters the PIN, the race is sent
+-- to him as a locked placeholder (no route, organizer, date...). Organizer and participants always see it.
 
 Races = {}
 
@@ -40,24 +43,40 @@ local function sendTo(identifier, event, payload)
     return src
 end
 
-local function broadcastChanged(mode)
-    TriggerClientEvent(EVENT_PREFIX .. 'racesChanged', -1, mode)
+local function broadcastChanged()
+    TriggerClientEvent(EVENT_PREFIX .. 'racesChanged', -1)
+end
+
+local function isGhost(race)
+    return race.ghost == 1 or race.ghost == true
 end
 
 local function isOrganizer(ctx, race)
-    if race.organizer == ctx.identifier then return true end
-    return race.mode == 'illegal' and Access.isManager(ctx.identifier)
+    return race.organizer == ctx.identifier
 end
 
---- Loads a race the player can manage (organizer, or any manager for illegal races).
+local function isEntrant(ctx, entries)
+    for _, e in ipairs(entries) do
+        if e.identifier == ctx.identifier then return true end
+    end
+    return false
+end
+
+--- A ghost race is visible to its organizer, its participants and players who entered the PIN.
+local function canSee(ctx, race, entries)
+    if not isGhost(race) or isOrganizer(ctx, race) then return true end
+    if Access.isRaceUnlocked(ctx.identifier, race.id) then return true end
+    return isEntrant(ctx, entries or loadEntries(race.id))
+end
+Races.canSee = canSee
+
+--- Loads a race the player organizes, or fails.
 local function requireOrganizedRace(ctx, data)
-    Access.requireMode(ctx, data.mode)
     local race = loadRace(data.raceId)
-    if not race or race.mode ~= data.mode then Fail('race_not_found') end
+    if not race or race.mode ~= Profiles.MODE then Fail('race_not_found') end
     if not isOrganizer(ctx, race) then Fail('not_organizer') end
     return race
 end
-
 local function routeOf(race)
     local data = Utils.decode(race.route_data, {})
     return { start = data.start, checkpoints = data.checkpoints or {} }
@@ -75,8 +94,10 @@ local function serializeRace(ctx, race, entries, organizer)
     local scheduledAt = tonumber(race.scheduled_at)
     return {
         id = race.id,
-        mode = race.mode,
         status = race.status,
+        ghost = isGhost(race),
+        locked = false,
+        pin = organizer and isGhost(race) and race.pin or nil,
         routeName = race.route_name,
         organizerPseudo = race.organizer_pseudo,
         isOrganizer = organizer,
@@ -93,6 +114,11 @@ local function serializeRace(ctx, race, entries, organizer)
         isRegistered = registered,
         canStart = organizer and race.status == 'scheduled' and Utils.now() >= scheduledAt,
     }
+end
+
+--- Placeholder sent for a ghost race the player has not unlocked: nothing but its id.
+local function lockedRace(race)
+    return { id = race.id, status = race.status, ghost = true, locked = true }
 end
 
 local function serializeLive(state)
@@ -119,73 +145,87 @@ end
 
 -- Planning & registrations --------------------------------------------------------------------
 
-RPC.register('races:list', function(ctx, data)
-    Access.requireMode(ctx, data.mode)
-    local manager = data.mode == 'illegal' and Access.isManager(ctx.identifier)
-    if data.mode == 'illegal' and not manager then Profiles.require(ctx, 'illegal') end
-
+RPC.register('races:list', function(ctx)
     local rows = MySQL.query.await([[
         SELECT * FROM `skulrag_races_events`
         WHERE `mode` = ? AND `status` IN ('scheduled', 'staging', 'running')
         ORDER BY `scheduled_at` ASC
-    ]], { data.mode }) or {}
+    ]], { Profiles.MODE }) or {}
 
     local races, active = {}, {}
     for _, race in ipairs(rows) do
         local entries = loadEntries(race.id)
-        local organizer = race.organizer == ctx.identifier or manager
-        local item = serializeRace(ctx, race, entries, organizer)
-        if race.status == 'scheduled' then
-            races[#races + 1] = item
-        elseif organizer or item.isRegistered then
-            local state = Active[race.id]
-            item.live = state and serializeLive(state) or {}
-            active[#active + 1] = item
+        local organizer = isOrganizer(ctx, race)
+        if not canSee(ctx, race, entries) then
+            if race.status == 'scheduled' then races[#races + 1] = lockedRace(race) end
+        else
+            local item = serializeRace(ctx, race, entries, organizer)
+            if race.status == 'scheduled' then
+                races[#races + 1] = item
+            elseif organizer or item.isRegistered then
+                local state = Active[race.id]
+                item.live = state and serializeLive(state) or {}
+                active[#active + 1] = item
+            end
         end
     end
     return { races = races, active = active, now = Utils.now() }
 end)
 
+--- Unlocks a ghost race with its PIN: an upcoming race (Races page) or a finished one (History).
+RPC.register('race:unlock', function(ctx, data)
+    local race = loadRace(data.raceId)
+    if not race or race.mode ~= Profiles.MODE or (race.status ~= 'scheduled' and race.status ~= 'finished') then
+        Fail('race_not_found')
+    end
+    local entries = loadEntries(race.id)
+    if not canSee(ctx, race, entries) then Access.unlockRace(ctx.identifier, race, data.pin) end
+    return serializeRace(ctx, race, entries, isOrganizer(ctx, race))
+end)
+
 RPC.register('race:plan', function(ctx, data)
-    Access.requireMode(ctx, data.mode)
-    local route = Routes.loadOwned(ctx, data.mode, data.routeId)
+    local organizerProfile = Profiles.require(ctx)
+    local route = Routes.loadOwned(ctx, data.routeId)
     if not route.validated or not RaceLogic.isRouteValid(route) then Fail('route_not_validated') end
 
     local plan, e = RaceLogic.validatePlan(data, Config.Races, Utils.now())
     if not plan then Fail(e) end
 
-    local organizerProfile = Profiles.get(ctx.identifier, data.mode)
-    if data.mode == 'legal' and not organizerProfile then Fail('no_profile') end
+    local pin = nil
+    if data.ghost == true then
+        pin, e = RaceLogic.validatePin(data.pin, Config.GhostRaces)
+        if not pin then Fail(e) end
+    end
 
     local now = Utils.now()
     local raceId = MySQL.insert.await([[
         INSERT INTO `skulrag_races_events`
             (`mode`, `route_id`, `route_name`, `route_data`, `organizer`, `organizer_pseudo`, `race_type`, `laps`,
-             `max_participants`, `points_min_place`, `cashprize_total`, `scheduled_at`, `status`, `created_at`)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?)
+             `max_participants`, `points_min_place`, `cashprize_total`, `scheduled_at`, `status`, `created_at`, `ghost`, `pin`)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?)
     ]], {
-        data.mode, route.id, route.name, json.encode({ start = route.start, checkpoints = route.checkpoints }),
-        ctx.identifier, organizerProfile and organizerProfile.pseudo or nil, plan.type, plan.laps,
+        Profiles.MODE, route.id, route.name, json.encode({ start = route.start, checkpoints = route.checkpoints }),
+        ctx.identifier, organizerProfile.pseudo, plan.type, plan.laps,
         plan.maxParticipants, plan.pointsMinPlace, plan.cashprizeTotal, plan.scheduledAt, now,
+        pin and 1 or 0, pin,
     })
     for _, c in ipairs(plan.cashprizes) do
         MySQL.insert.await('INSERT INTO `skulrag_races_cashprizes` (`race_id`, `position`, `amount`) VALUES (?, ?, ?)',
             { raceId, c.position, c.amount })
     end
-    broadcastChanged(data.mode)
+    broadcastChanged()
     return { id = raceId }
 end)
-
 RPC.register('race:register', function(ctx, data)
-    Access.requireMode(ctx, data.mode)
-    local profile = Profiles.require(ctx, data.mode)
+    local profile = Profiles.require(ctx)
     local raceId = RaceLogic.toInt(data.raceId)
     if not raceId then Fail('race_not_found') end
 
     Utils.withLock(lockKey(raceId), function()
         local race = loadRace(raceId)
-        if not race or race.mode ~= data.mode then Fail('race_not_found') end
+        if not race or race.mode ~= Profiles.MODE then Fail('race_not_found') end
         if race.status ~= 'scheduled' then Fail('race_not_open') end
+        if not canSee(ctx, race) then Fail('race_locked') end
         local count = MySQL.scalar.await('SELECT COUNT(*) FROM `skulrag_races_entries` WHERE `race_id` = ?', { raceId }) or 0
         if race.max_participants and count >= race.max_participants then Fail('race_full') end
         local already = MySQL.scalar.await(
@@ -195,43 +235,33 @@ RPC.register('race:register', function(ctx, data)
             INSERT INTO `skulrag_races_entries` (`race_id`, `profile_id`, `identifier`, `registered_at`) VALUES (?, ?, ?, ?)
         ]], { raceId, profile.id, ctx.identifier, Utils.now() })
     end)
-    broadcastChanged(data.mode)
+    broadcastChanged()
     return true
 end)
 
 RPC.register('race:unregister', function(ctx, data)
-    Access.requireMode(ctx, data.mode)
-    local profile = Profiles.require(ctx, data.mode, true)
+    local profile = Profiles.require(ctx)
     local raceId = RaceLogic.toInt(data.raceId)
     if not raceId then Fail('race_not_found') end
 
     Utils.withLock(lockKey(raceId), function()
         local race = loadRace(raceId)
-        if not race or race.mode ~= data.mode then Fail('race_not_found') end
+        if not race or race.mode ~= Profiles.MODE then Fail('race_not_found') end
         if race.status ~= 'scheduled' then Fail('race_not_open') end
         local affected = MySQL.update.await(
             'DELETE FROM `skulrag_races_entries` WHERE `race_id` = ? AND `profile_id` = ?', { raceId, profile.id })
         if (affected or 0) == 0 then Fail('not_registered') end
     end)
-    broadcastChanged(data.mode)
+    broadcastChanged()
     return true
 end)
-
---- Removes a profile from every race that has not started yet (used when banning).
-function Races.removeProfileFromScheduled(profileId)
-    MySQL.update.await([[
-        DELETE e FROM `skulrag_races_entries` e
-        JOIN `skulrag_races_events` r ON r.`id` = e.`race_id`
-        WHERE e.`profile_id` = ? AND r.`status` = 'scheduled'
-    ]], { profileId })
-end
 
 -- Runtime -------------------------------------------------------------------------------------
 
 local function clientPayload(state)
     return {
         id = state.id,
-        mode = state.mode,
+        ghost = state.ghost,
         name = state.name,
         type = state.type,
         laps = state.laps,
@@ -244,7 +274,7 @@ local function buildState(race, entries)
     local route = routeOf(race)
     local state = {
         id = race.id,
-        mode = race.mode,
+        ghost = isGhost(race),
         name = race.route_name,
         type = race.race_type,
         laps = race.laps,
@@ -355,7 +385,7 @@ local function finalize(raceId)
         local src = Bridge.getSourceFromIdentifier(race.organizer)
         if src then Bridge.notify(src, L('race_finished_all', race.route_name), 'inform') end
     end
-    broadcastChanged(race.mode)
+    broadcastChanged()
     return true
 end
 Races.finalize = finalize
@@ -389,7 +419,7 @@ RPC.register('race:start', function(ctx, data)
         for identifier in pairs(state.byIdentifier) do sendStaging(state, identifier) end
         Bridge.notify(ctx.src, L('race_staging_organizer', state.name), 'success')
     end)
-    broadcastChanged(race.mode)
+    broadcastChanged()
     return true
 end)
 
@@ -406,7 +436,7 @@ RPC.register('race:go', function(ctx, data)
             { Utils.now() + countdown, race.id })
         for identifier in pairs(state.byIdentifier) do sendGo(state, identifier, countdown) end
     end)
-    broadcastChanged(race.mode)
+    broadcastChanged()
     return true
 end)
 
@@ -428,11 +458,12 @@ RPC.register('race:cancel', function(ctx, data)
         MySQL.update.await("UPDATE `skulrag_races_events` SET `status` = 'canceled', `finished_at` = ? WHERE `id` = ?",
             { Utils.now(), race.id })
         Active[race.id] = nil
+        Access.forgetRace(race.id)
         for _, e in ipairs(loadEntries(race.id)) do
             sendTo(e.identifier, 'canceled', { raceId = race.id, name = race.route_name })
         end
     end)
-    broadcastChanged(race.mode)
+    broadcastChanged()
     return true
 end)
 

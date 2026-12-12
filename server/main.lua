@@ -26,10 +26,6 @@ function Utils.decode(str, fallback)
     return fallback
 end
 
-function Utils.isMode(mode)
-    return mode == 'legal' or mode == 'illegal'
-end
-
 function Utils.escapeLike(str)
     return (str:gsub('[\\%%_]', '\\%0'))
 end
@@ -71,94 +67,48 @@ lib.callback.register('skulrag_races:rpc', function(src, name, data)
     return { ok = false, error = 'internal' }
 end)
 
--- Access control ------------------------------------------------------------------------------
+-- Ghost races access ---------------------------------------------------------------------------
+-- A ghost race is hidden behind a PIN chosen by its organizer. Unlocks are stored per character
+-- (identifier) in skulrag_races_unlocks, so they survive restarts and keep the race readable in
+-- the history. The organizer and registered participants always see the race.
 
-local unlocked = {}   -- [src] = expiresAt (ms)
-local pinFails = {}   -- [src] = { count, lockedUntil }
+local pinFails = {}       -- [identifier] = { count, lockedUntil } (anti-bruteforce, memory only)
 
-function Access.hasItem(src)
-    local item = Config.Illegal.accessItem
-    if not item then return true end
-    return Bridge.hasItem(src, item) == true
+function Access.isRaceUnlocked(identifier, raceId)
+    return MySQL.scalar.await(
+        'SELECT 1 FROM `skulrag_races_unlocks` WHERE `race_id` = ? AND `identifier` = ?', { raceId, identifier }) ~= nil
 end
 
-function Access.isUnlocked(src)
-    local expires = unlocked[src]
-    return expires ~= nil and expires > Utils.now()
+--- Drops every unlock of a race that will never be listed again (canceled).
+function Access.forgetRace(raceId)
+    MySQL.update.await('DELETE FROM `skulrag_races_unlocks` WHERE `race_id` = ?', { raceId })
 end
 
-local function touch(src)
-    unlocked[src] = Utils.now() + (Config.Illegal.unlockMinutes or 10) * 60000
-end
-
-function Access.lock(src)
-    unlocked[src] = nil
-end
-
-function Access.isManager(identifier)
-    return MySQL.scalar.await('SELECT 1 FROM `skulrag_races_managers` WHERE `identifier` = ?', { identifier }) ~= nil
-end
-
-function Access.getPin()
-    return MySQL.scalar.await('SELECT `value` FROM `skulrag_races_settings` WHERE `key` = ?', { 'illegal_pin' })
-end
-
-function Access.setPin(pin)
-    MySQL.query.await([[
-        INSERT INTO `skulrag_races_settings` (`key`, `value`) VALUES ('illegal_pin', ?)
-        ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)
-    ]], { pin })
-end
-
---- Tries to unlock the illegal section with a PIN. Returns true or Fail(code).
-function Access.unlock(src, pin)
-    if not Access.hasItem(src) then Fail('no_item') end
+--- Checks a PIN against the race PIN, with a temporary lockout after too many wrong attempts.
+--- Returns true or Fail(code).
+function Access.unlockRace(identifier, race, pin)
+    local cfg = Config.GhostRaces
     local now = Utils.now()
-    local fails = pinFails[src]
+    local fails = pinFails[identifier]
     if fails and fails.lockedUntil and fails.lockedUntil > now then Fail('pin_locked') end
 
-    local expected = Access.getPin()
     if type(pin) == 'number' then pin = tostring(math.floor(pin)) end
-    if type(pin) ~= 'string' or pin ~= expected then
+    if type(pin) ~= 'string' or race.pin == nil or pin ~= tostring(race.pin) then
         fails = fails or { count = 0 }
         fails.count = fails.count + 1
-        if fails.count >= Config.Illegal.maxPinAttempts then
+        if fails.count >= cfg.maxPinAttempts then
             fails.count = 0
-            fails.lockedUntil = now + Config.Illegal.pinLockoutSeconds * 1000
-            pinFails[src] = fails
+            fails.lockedUntil = now + cfg.pinLockoutSeconds * 1000
+            pinFails[identifier] = fails
             Fail('pin_locked')
         end
-        pinFails[src] = fails
+        pinFails[identifier] = fails
         Fail('pin_wrong')
     end
 
-    pinFails[src] = nil
-    touch(src)
+    pinFails[identifier] = nil
+    MySQL.insert.await(
+        'INSERT IGNORE INTO `skulrag_races_unlocks` (`race_id`, `identifier`, `unlocked_at`) VALUES (?, ?, ?)',
+        { race.id, identifier, now })
     return true
 end
-
---- Guard for every illegal action: item + unlocked PIN.
-function Access.requireIllegal(ctx)
-    if not Access.hasItem(ctx.src) then
-        Access.lock(ctx.src)
-        Fail('no_item')
-    end
-    if not Access.isUnlocked(ctx.src) then Fail('locked') end
-    touch(ctx.src)
-end
-
-function Access.requireManager(ctx)
-    Access.requireIllegal(ctx)
-    if not Access.isManager(ctx.identifier) then Fail('not_manager') end
-end
-
---- Validates the mode and applies the illegal guard when needed.
-function Access.requireMode(ctx, mode)
-    if not Utils.isMode(mode) then Fail('invalid_mode') end
-    if mode == 'illegal' then Access.requireIllegal(ctx) end
-end
-
-AddEventHandler('playerDropped', function()
-    unlocked[source] = nil
-    pinFails[source] = nil
-end)

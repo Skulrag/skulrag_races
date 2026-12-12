@@ -32,7 +32,7 @@ export default function Hud({ hud }) {
   const elapsed = useElapsed(hud);
   const go = useGoFlash(hud);
   if (!hud) return null;
-  const ghost = hud.mode === 'illegal' ? 'theme-ghost' : 'theme-legal';
+  const ghost = hud.ghost ? 'theme-ghost' : 'theme-legal';
 
   if (hud.phase === 'countdown') {
     return <div className={`hud-center ${ghost}`}><span className="hud-countdown" key={hud.countdown}>{hud.countdown}</span></div>;
@@ -43,7 +43,7 @@ export default function Hud({ hud }) {
       {go && <div className={`hud-center ${ghost}`}><span className="hud-countdown go">{t('hud.go')}</span></div>}
       <div className={`hud glass-panel ${ghost}`}>
         <div className="hud-title">
-          <Icon name={hud.mode === 'illegal' ? 'ghost' : 'flag'} size={16} />
+          <Icon name={hud.ghost ? 'ghost' : 'flag'} size={16} />
           <span>{hud.name}</span>
         </div>
         {hud.phase === 'staging' && (

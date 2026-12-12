@@ -1,7 +1,6 @@
 // Browser-like navigation (back / forward) kept in memory: the tablet is not a real browser.
 
-export const LEGAL_PAGES = ['races', 'routes', 'history', 'profile'];
-export const ILLEGAL_PAGES = ['races', 'history', 'manage', 'profile'];
+export const PAGES = ['races', 'routes', 'history', 'profile'];
 
 export function createNav(entry) {
   return { stack: [entry], index: 0 };
@@ -32,25 +31,21 @@ export function navReducer(state, action) {
 }
 
 export function sameEntry(a, b) {
-  return a.mode === b.mode && a.page === b.page && JSON.stringify(a.params || {}) === JSON.stringify(b.params || {});
+  return a.page === b.page && JSON.stringify(a.params || {}) === JSON.stringify(b.params || {});
 }
 
 /** Fake URL shown in the address bar. */
-export function entryUrl(entry, domains) {
-  const domain = entry.mode === 'illegal' ? domains.illegal : domains.legal;
+export function entryUrl(entry, domain) {
   const p = entry.params || {};
   let path = `/${entry.page}`;
   if (entry.page === 'route') path = `/routes/${p.id}`;
   else if (entry.page === 'race') path = `/history/${p.id}`;
-  else if (entry.page === 'player') path = `/manage/players/${p.id}`;
-  else if (entry.page === 'manage') path = `/manage/${p.tab || 'stats'}`;
   return `https://${domain}${path}`;
 }
 
 /** Which top level tab is highlighted for a page. */
 export function navSection(entry) {
-  if (entry.page === 'route') return entry.mode === 'illegal' ? 'manage' : 'routes';
+  if (entry.page === 'route') return 'routes';
   if (entry.page === 'race') return 'history';
-  if (entry.page === 'player') return 'manage';
   return entry.page;
 }

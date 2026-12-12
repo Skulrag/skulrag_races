@@ -6,8 +6,8 @@ import Icon from '../components/Icon.jsx';
 
 export default function HistoryDetailPage() {
   const { t } = useTranslation();
-  const { mode, params, go, locale } = useApp();
-  const race = useRpc('history:get', { mode, raceId: params.id }, [mode, params.id]);
+  const { params, go, locale } = useApp();
+  const race = useRpc('history:get', { raceId: params.id }, [params.id]);
 
   if (race.error) return <ErrorState code={race.error} onRetry={race.reload} />;
   if (!race.data) return <Loader />;
@@ -18,7 +18,7 @@ export default function HistoryDetailPage() {
       <button type="button" className="link-back" onClick={() => go('history')}><Icon name="back" size={14} />{t('history.back')}</button>
       <header className="page-header">
         <div>
-          <h1>{r.routeName}</h1>
+          <h1>{r.routeName} {r.ghost && <Badge tone="ghost"><Icon name="ghost" size={12} />{t('ghost.badge')}</Badge>}</h1>
           <p className="muted">{t('history.detail')} · {t('common.organizer')} : {r.organizerPseudo || t('common.organization')}</p>
         </div>
       </header>

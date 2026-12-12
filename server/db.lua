@@ -1,5 +1,6 @@
 -- Database schema: tables are created on resource start and their integrity is checked
 -- (missing columns are added, wrong types / nullability are fixed, missing indexes are created).
+-- Nothing is ever dropped: tables / columns of older versions (e.g. v2.0 settings & managers) are left untouched.
 
 DB = { ready = false, failed = false }
 
@@ -12,25 +13,6 @@ end
 
 DB.TABLES = {
     {
-        name = 'skulrag_races_settings',
-        primary = { 'key' },
-        columns = {
-            col('key', 'varchar(64)', false),
-            col('value', 'text', true),
-        },
-        indexes = {},
-    },
-    {
-        name = 'skulrag_races_managers',
-        primary = { 'identifier' },
-        columns = {
-            col('identifier', 'varchar(64)', false),
-            col('label', 'varchar(64)', true),
-            col('created_at', 'bigint', false, 'DEFAULT 0'),
-        },
-        indexes = {},
-    },
-    {
         name = 'skulrag_races_profiles',
         primary = { 'id' },
         columns = {
@@ -39,9 +21,6 @@ DB.TABLES = {
             col('mode', 'varchar(10)', false),
             col('pseudo', 'varchar(32)', false),
             col('created_at', 'bigint', false, 'DEFAULT 0'),
-            col('banned_until', 'bigint', true),
-            col('banned_permanent', 'tinyint', false, 'DEFAULT 0'),
-            col('ban_reason', 'varchar(255)', true),
         },
         indexes = {
             { name = 'uniq_identifier_mode', columns = { 'identifier', 'mode' }, unique = true },
@@ -89,6 +68,8 @@ DB.TABLES = {
             col('go_at', 'bigint', true),
             col('finished_at', 'bigint', true),
             col('created_at', 'bigint', false, 'DEFAULT 0'),
+            col('ghost', 'tinyint', false, 'DEFAULT 0'),
+            col('pin', 'varchar(16)', true),
         },
         indexes = {
             { name = 'idx_mode_status', columns = { 'mode', 'status' } },
@@ -128,6 +109,20 @@ DB.TABLES = {
         },
         indexes = {
             { name = 'idx_race', columns = { 'race_id' } },
+        },
+    },
+    {
+        -- Ghost races unlocked with their PIN, per character (persists across restarts).
+        name = 'skulrag_races_unlocks',
+        primary = { 'id' },
+        columns = {
+            col('id', 'int', false, 'AUTO_INCREMENT'),
+            col('race_id', 'int', false),
+            col('identifier', 'varchar(64)', false),
+            col('unlocked_at', 'bigint', false),
+        },
+        indexes = {
+            { name = 'uniq_race_identifier', columns = { 'race_id', 'identifier' }, unique = true },
         },
     },
 }
@@ -236,15 +231,6 @@ local function checkTable(dbName, t)
     return true
 end
 
-local function seedSettings()
-    local pin = MySQL.scalar.await('SELECT `value` FROM `skulrag_races_settings` WHERE `key` = ?', { 'illegal_pin' })
-    if not pin then
-        local default = RaceLogic.validatePin(ServerConfig.DefaultPin, Config.Illegal) or '0000'
-        MySQL.insert.await('INSERT INTO `skulrag_races_settings` (`key`, `value`) VALUES (?, ?)', { 'illegal_pin', default })
-        log('  illegal PIN initialised from config')
-    end
-end
-
 local readyCallbacks = {}
 
 --- Runs `cb` once the schema is ready (immediately if it already is).
@@ -286,7 +272,6 @@ MySQL.ready(function()
         end
     end
 
-    seedSettings()
     DB.ready = true
     log('^2database ready^7')
     for _, cb in ipairs(readyCallbacks) do CreateThread(cb) end

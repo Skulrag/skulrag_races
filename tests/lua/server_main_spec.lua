@@ -1,31 +1,29 @@
--- Server core (RPC dispatcher, illegal access / PIN) with stubbed FiveM, oxmysql and driver APIs.
+-- Server core (RPC dispatcher, ghost race PIN access) with stubbed FiveM, oxmysql and driver APIs.
 
 local clock = 1700000000
 os.time = function() return clock end
 
 local rpcHandler
-local stored = { pin = '4321', managers = { ['MGR1'] = true } }
-local items = {}
 
 Config = {
     Debug = false,
-    Illegal = { accessItem = 'ghost_usb', unlockMinutes = 10, maxPinAttempts = 3, pinLockoutSeconds = 60, pinMinLength = 4, pinMaxLength = 8 },
+    GhostRaces = { pinMinLength = 4, pinMaxLength = 8, maxPinAttempts = 3, pinLockoutSeconds = 60 },
 }
 lib = { callback = { register = function(name, fn) if name == 'skulrag_races:rpc' then rpcHandler = fn end end } }
 function GetCurrentResourceName() return 'skulrag_races' end
 function AddEventHandler() end
 function Wait() end
 DB = { awaitReady = function() return true end }
+
+-- Minimal in-memory skulrag_races_unlocks table behind the oxmysql calls used by Access.
+local unlocks = {}
+MySQL = {
+    scalar = { await = function(_, p) return (unlocks[p[1]] or {})[p[2]] and 1 or nil end },
+    insert = { await = function(_, p) unlocks[p[1]] = unlocks[p[1]] or {}; unlocks[p[1]][p[2]] = true; return 1 end },
+    update = { await = function(_, p) unlocks[p[1]] = nil; return 1 end },
+}
 Bridge = {
     getIdentifier = function(src) if src ~= 99 then return 'CID' .. src end end,
-    hasItem = function(src, item) return items[src] == item end,
-}
-MySQL = {
-    scalar = { await = function(query, params)
-        if query:find('skulrag_races_settings') then return stored.pin end
-        if query:find('skulrag_races_managers') then return stored.managers[params[1]] and 1 or nil end
-    end },
-    query = { await = function(_, params) stored.pin = params[1] end },
 }
 
 loadResourceFile('server/main.lua')
@@ -59,61 +57,46 @@ describe('RPC dispatcher', function()
     end)
 end)
 
-describe('Illegal access', function()
+describe('Ghost race PIN', function()
     local function try(fn)
         local ok, e = pcall(fn)
         if ok then return nil end
         return type(e) == 'table' and e.code or tostring(e)
     end
+    local race = { id = 7, pin = '4321' }
 
-    it('requires the configured item', function()
-        items[1] = nil
-        expect(Access.hasItem(1)).toBe(false)
-        expect(try(function() Access.unlock(1, '4321') end)).toBe('no_item')
+    it('unlocks the race for this character only', function()
+        expect(Access.isRaceUnlocked('A', 7)).toBe(false)
+        expect(try(function() Access.unlockRace('A', race, '4321') end)).toBeNil()
+        expect(Access.isRaceUnlocked('A', 7)).toBe(true)
+        expect(Access.isRaceUnlocked('B', 7)).toBe(false)
+        expect(Access.isRaceUnlocked('A', 8)).toBe(false)
     end)
-    it('no item needed when accessItem = false', function()
-        Config.Illegal.accessItem = false
-        expect(Access.hasItem(1)).toBe(true)
-        Config.Illegal.accessItem = 'ghost_usb'
+    it('accepts a numeric PIN', function()
+        expect(try(function() Access.unlockRace('N', race, 4321) end)).toBeNil()
     end)
-    it('unlocks with the right PIN and expires', function()
-        items[2] = 'ghost_usb'
-        expect(try(function() Access.unlock(2, '4321') end)).toBeNil()
-        expect(Access.isUnlocked(2)).toBe(true)
-        clock = clock + 11 * 60
-        expect(Access.isUnlocked(2)).toBe(false)
-    end)
-    it('locks out after too many wrong PINs', function()
-        items[3] = 'ghost_usb'
-        expect(try(function() Access.unlock(3, '0000') end)).toBe('pin_wrong')
-        expect(try(function() Access.unlock(3, '0000') end)).toBe('pin_wrong')
-        expect(try(function() Access.unlock(3, '0000') end)).toBe('pin_locked')
-        expect(try(function() Access.unlock(3, '4321') end)).toBe('pin_locked')
+    it('rejects a wrong PIN, then locks out after too many attempts', function()
+        expect(try(function() Access.unlockRace('C', race, '0000') end)).toBe('pin_wrong')
+        expect(try(function() Access.unlockRace('C', race, nil) end)).toBe('pin_wrong')
+        expect(try(function() Access.unlockRace('C', race, '0000') end)).toBe('pin_locked')
+        expect(try(function() Access.unlockRace('C', race, '4321') end)).toBe('pin_locked')
         clock = clock + 61
-        expect(try(function() Access.unlock(3, '4321') end)).toBeNil()
+        expect(try(function() Access.unlockRace('C', race, '4321') end)).toBeNil()
     end)
-    it('requireIllegal fails when locked, or when the item was lost', function()
-        items[4] = 'ghost_usb'
-        expect(try(function() Access.requireIllegal({ src = 4 }) end)).toBe('locked')
-        Access.unlock(4, '4321')
-        expect(try(function() Access.requireIllegal({ src = 4 }) end)).toBeNil()
-        items[4] = nil
-        expect(try(function() Access.requireIllegal({ src = 4 }) end)).toBe('no_item')
-        items[4] = 'ghost_usb'
-        expect(Access.isUnlocked(4)).toBe(false)
+    it('never unlocks a race without PIN', function()
+        expect(try(function() Access.unlockRace('D', { id = 9 }, '') end)).toBe('pin_wrong')
     end)
-    it('only managers pass requireManager', function()
-        items[5] = 'ghost_usb'
-        Access.unlock(5, '4321')
-        expect(try(function() Access.requireManager({ src = 5, identifier = 'CID5' }) end)).toBe('not_manager')
-        expect(try(function() Access.requireManager({ src = 5, identifier = 'MGR1' }) end)).toBeNil()
+    it('keeps unlocks in the database (no memory state)', function()
+        unlocks[7] = { Z = true }
+        expect(Access.isRaceUnlocked('Z', 7)).toBe(true)
     end)
-    it('requireMode validates the mode', function()
-        expect(try(function() Access.requireMode({ src = 6 }, 'other') end)).toBe('invalid_mode')
-        expect(try(function() Access.requireMode({ src = 6 }, 'legal') end)).toBeNil()
+    it('forgetRace clears every unlock of a canceled race', function()
+        Access.unlockRace('E', race, '4321')
+        Access.forgetRace(7)
+        expect(Access.isRaceUnlocked('A', 7)).toBe(false)
+        expect(Access.isRaceUnlocked('E', 7)).toBe(false)
     end)
 end)
-
 describe('Utils', function()
     it('escapes LIKE wildcards', function()
         expect(Utils.escapeLike('50%_off\\')).toBe('50\\%\\_off\\\\')

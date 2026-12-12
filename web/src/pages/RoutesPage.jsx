@@ -6,14 +6,12 @@ import { formatDate, formatDistance } from '../lib/format.js';
 import { Badge, Button, ConfirmModal, Empty, ErrorState, Loader, PageHeader, PromptModal } from '../components/ui.jsx';
 import PlanRaceModal from '../components/PlanRaceModal.jsx';
 
-/** Route list, used by the legal "Itinéraires" page and the illegal management "Itinéraire" tab. */
-export function RoutesList({ embedded }) {
+export default function RoutesPage() {
   const { t } = useTranslation();
-  const { mode, go, session, locale } = useApp();
-  const list = useRpc('routes:list', { mode }, [mode]);
+  const { go, session, locale } = useApp();
+  const list = useRpc('routes:list', {});
   const [run, busy] = useAction();
   const [modal, setModal] = useState(null);
-  const illegal = mode === 'illegal';
 
   if (list.error === 'no_profile') {
     return <Empty icon="user" action={<Button icon="user" onClick={() => go('profile')}>{t('races.go_profile')}</Button>}>{t('routes.need_profile')}</Empty>;
@@ -26,29 +24,29 @@ export function RoutesList({ embedded }) {
   const close = () => setModal(null);
 
   const create = async (name) => {
-    const res = await run(() => rpc('route:create', { mode, name }));
+    const res = await run(() => rpc('route:create', { name }));
     if (res.ok) { close(); go('route', { id: res.data.id }); }
   };
   const clone = async (name) => {
-    const res = await run(() => rpc('route:clone', { mode, id: modal.route.id, name }));
+    const res = await run(() => rpc('route:clone', { id: modal.route.id, name }));
     if (res.ok) { close(); go('route', { id: res.data.id }); }
   };
   const remove = async () => {
-    const res = await run(() => rpc('route:delete', { mode, id: modal.route.id }), 'routes.deleted');
+    const res = await run(() => rpc('route:delete', { id: modal.route.id }), 'routes.deleted');
     if (res.ok) { close(); list.reload(); }
   };
 
   const header = (
     <PageHeader
-      title={illegal ? t('routes.title_illegal') : t('routes.title')}
-      subtitle={`${illegal ? t('routes.subtitle_illegal') : t('routes.subtitle')} · ${t('routes.count', { count: routes.length, limit })}`}
+      title={t('routes.title')}
+      subtitle={`${t('routes.subtitle')} · ${t('routes.count', { count: routes.length, limit })}`}
     >
       <Button icon="plus" disabled={full} onClick={() => setModal({ type: 'create' })}>{t('routes.create')}</Button>
     </PageHeader>
   );
 
   return (
-    <div className={embedded ? '' : 'page'}>
+    <div className="page">
       {header}
       {routes.length === 0 ? <Empty icon="route">{t('routes.empty')}</Empty> : (
         <div className="cards">
@@ -96,8 +94,4 @@ export function RoutesList({ embedded }) {
       )}
     </div>
   );
-}
-
-export default function RoutesPage() {
-  return <RoutesList />;
 }

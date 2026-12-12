@@ -27,13 +27,6 @@ export async function fetchNui(event, data = {}) {
   return res.json();
 }
 
-const errorListeners = new Set();
-/** Global listener for RPC errors (used to kick the player out of the illegal section). */
-export function onRpcError(fn) {
-  errorListeners.add(fn);
-  return () => errorListeners.delete(fn);
-}
-
 /** Calls a server action. Resolves with its data, rejects with an RpcError carrying the error code. */
 export async function rpc(name, data = {}) {
   let result;
@@ -43,7 +36,5 @@ export async function rpc(name, data = {}) {
     result = null;
   }
   if (result && result.ok) return result.data;
-  const error = new RpcError(result && result.error);
-  errorListeners.forEach((fn) => fn(error, name, data));
-  throw error;
+  throw new RpcError(result && result.error);
 }

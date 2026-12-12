@@ -16,11 +16,34 @@ describe('mock backend', () => {
     expect(Object.keys(mockHandlers).sort()).toEqual([...new Set(names)].sort());
   });
 
-  it('returns error codes like the server', async () => {
-    expect(await handleNui('rpc', { name: 'illegal:unlock', data: { pin: '9999' } })).toEqual({ ok: false, error: 'pin_wrong' });
-    expect(await handleNui('rpc', { name: 'manage:stats', data: {} })).toEqual({ ok: false, error: 'locked' });
-    const res = await handleNui('rpc', { name: 'illegal:unlock', data: { pin: '1234' } });
+  it('hides ghost races until the right PIN is entered', async () => {
+    const call = async (name, data) => handleNui('rpc', { name, data });
+    const locked = (await call('races:list', {})).data.races.find((r) => r.id === 12);
+    expect(locked).toEqual({ id: 12, status: 'scheduled', ghost: true, locked: true });
+    expect(await call('race:register', { raceId: 12 })).toEqual({ ok: false, error: 'race_locked' });
+    expect(await call('race:unlock', { raceId: 12, pin: '9999' })).toEqual({ ok: false, error: 'pin_wrong' });
+    const res = await call('race:unlock', { raceId: 12, pin: '1234' });
     expect(res.ok).toBe(true);
+    expect(res.data.routeName).toBe('Tunnel Run');
+    expect(res.data.pin).toBeUndefined();
+    expect((await call('race:register', { raceId: 12 })).ok).toBe(true);
+  });
+
+  it('blurs ghost races of the history the player did not take part in', async () => {
+    const { data } = await handleNui('rpc', { name: 'history:list', data: { page: 1 } });
+    const locked = data.items.find((r) => r.locked);
+    expect(locked).toEqual({ id: locked.id, ghost: true, locked: true });
+    expect(data.items.some((r) => r.ghost && !r.locked)).toBe(true);
+    expect(await handleNui('rpc', { name: 'history:get', data: { raceId: locked.id } })).toEqual({ ok: false, error: 'race_locked' });
+  });
+
+  it('unlocks a finished ghost race of the history with its PIN', async () => {
+    const call = async (name, data) => handleNui('rpc', { name, data });
+    const locked = (await call('history:list', { page: 1 })).data.items.find((r) => r.locked);
+    expect((await call('race:unlock', { raceId: locked.id, pin: '0000' })).ok).toBe(true);
+    expect((await call('history:get', { raceId: locked.id })).ok).toBe(true);
+    const items = (await call('history:list', { page: 1 })).data.items;
+    expect(items.find((r) => r.id === locked.id).locked).toBe(false);
   });
 });
 
@@ -66,9 +89,9 @@ describe('format', () => {
 });
 
 describe('navigation', () => {
-  const races = { mode: 'legal', page: 'races', params: {} };
-  const routes = { mode: 'legal', page: 'routes', params: {} };
-  const route = { mode: 'legal', page: 'route', params: { id: 4 } };
+  const races = { page: 'races', params: {} };
+  const routes = { page: 'routes', params: {} };
+  const route = { page: 'route', params: { id: 4 } };
 
   it('supports back / forward like a browser', () => {
     let s = createNav(races);
@@ -90,10 +113,9 @@ describe('navigation', () => {
   });
 
   it('builds fake urls and highlights the right section', () => {
-    const domains = { legal: 'races.ls', illegal: 'ghost.onion' };
-    expect(entryUrl(route, domains)).toBe('https://races.ls/routes/4');
-    expect(entryUrl({ mode: 'illegal', page: 'manage', params: { tab: 'moderation' } }, domains)).toBe('https://ghost.onion/manage/moderation');
-    expect(navSection({ mode: 'illegal', page: 'route', params: { id: 1 } })).toBe('manage');
+    expect(entryUrl(route, 'races.ls')).toBe('https://races.ls/routes/4');
+    expect(entryUrl({ page: 'race', params: { id: 9 } }, 'races.ls')).toBe('https://races.ls/history/9');
+    expect(navSection({ page: 'race', params: { id: 9 } })).toBe('history');
     expect(navSection(route)).toBe('routes');
   });
 });

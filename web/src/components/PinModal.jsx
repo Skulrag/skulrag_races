@@ -1,44 +1,36 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useAction } from '../lib/app.js';
 import { rpc } from '../lib/nui.js';
-import { useApp } from '../lib/app.js';
-import { Button, Modal } from './ui.jsx';
 import Icon from './Icon.jsx';
+import { Button, Field, Modal } from './ui.jsx';
 
-export default function PinModal({ onClose, onUnlocked }) {
+/** Asks the PIN of a ghost race; on success the server returns the full race. */
+export default function PinModal({ raceId, onClose, onUnlocked }) {
   const { t } = useTranslation();
-  const { session } = useApp();
-  const max = session ? session.limits.pinMax : 8;
   const [pin, setPin] = useState('');
-  const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const [run, busy] = useAction();
 
   const submit = async (e) => {
     e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      onUnlocked(await rpc('illegal:unlock', { pin }));
-    } catch (err) {
-      setError(err.code);
-      setPin('');
-    } finally {
-      setBusy(false);
-    }
+    const res = await run(() => rpc('race:unlock', { raceId, pin }), 'ghost.unlocked');
+    if (res.ok) onUnlocked(res.data);
+    else setPin('');
   };
 
   return (
-    <Modal title={t('ghost.pin_title')} onClose={onClose}>
-      <form className="pin-form" onSubmit={submit}>
-        <span className="pin-icon"><Icon name="lock" size={28} /></span>
-        <p className="muted">{t('ghost.pin_text')}</p>
-        <input className="input pin-input" type="password" inputMode="numeric" autoComplete="off" autoFocus
-          value={pin} maxLength={max} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} placeholder="••••" />
-        <div className="pin-dots">
-          {Array.from({ length: Math.max(4, pin.length) }, (_, i) => <span key={i} className={i < pin.length ? 'on' : ''} />)}
+    <Modal title={t('ghost.unlock_title')} onClose={onClose}>
+      <form className="form pin-form" onSubmit={submit}>
+        <div className="pin-icon"><Icon name="lock" size={30} /></div>
+        <p className="muted">{t('ghost.unlock_text')}</p>
+        <Field label={t('ghost.pin')}>
+          <input className="input pin-input" type="password" inputMode="numeric" autoComplete="off" autoFocus
+            maxLength={16} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
+        </Field>
+        <div className="modal-footer inline">
+          <Button variant="ghost" onClick={onClose}>{t('app.cancel')}</Button>
+          <Button type="submit" icon="check" busy={busy} disabled={!pin}>{t('ghost.unlock')}</Button>
         </div>
-        {error && <p className="form-error">{t(`errors.${error}`, { defaultValue: t('errors.internal') })}</p>}
-        <Button type="submit" icon="lock" busy={busy} disabled={pin.length < 1}>{t('ghost.unlock')}</Button>
       </form>
     </Modal>
   );

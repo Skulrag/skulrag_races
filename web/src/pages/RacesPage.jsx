@@ -5,7 +5,7 @@ import { rpc } from '../lib/nui.js';
 import { formatDate, formatDistance, formatMoney } from '../lib/format.js';
 import { Badge, Button, ConfirmModal, Empty, ErrorState, Loader, PageHeader } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
-import BannedNotice from '../components/BannedNotice.jsx';
+import PinModal from '../components/PinModal.jsx';
 
 function useTicker(ms) {
   const [, setTick] = useState(0);
@@ -44,12 +44,16 @@ function RaceCard({ race, onAction, busy }) {
           <span className="muted small">{t('common.organizer')} : {race.organizerPseudo || t('common.organization')}</span>
         </div>
         <div className="badges">
+          {race.ghost && <Badge tone="ghost"><Icon name="ghost" size={12} />{t('ghost.badge')}</Badge>}
           {race.isOrganizer && <Badge tone="neutral">{t('races.you_organize')}</Badge>}
           {race.isRegistered && <Badge>{t('races.registered')}</Badge>}
           {full && !race.isRegistered && <Badge tone="danger">{t('races.full')}</Badge>}
         </div>
       </header>
       <RaceMeta race={race} />
+      {race.isOrganizer && race.pin && (
+        <div className="pin-reveal small"><Icon name="lock" size={14} />{t('ghost.your_pin')} : <code>{race.pin}</code></div>
+      )}
       <div className="participants small">
         <span className="muted">{t('races.participants_list')} :</span>{' '}
         {race.participants.length ? race.participants.join(', ') : <em className="muted">{t('races.nobody')}</em>}
@@ -74,6 +78,30 @@ function RaceCard({ race, onAction, busy }) {
   );
 }
 
+function LockedRaceCard({ onUnlock }) {
+  const { t } = useTranslation();
+  return (
+    <article className="card glass-card race-card locked-card">
+      <div className="locked-content" aria-hidden="true">
+        <header className="card-header">
+          <div>
+            <h3>████████████</h3>
+            <span className="muted small">████████ : ██████</span>
+          </div>
+        </header>
+        <div className="meta-grid">
+          {[0, 1, 2, 3, 4, 5].map((i) => <span key={i}>██████████</span>)}
+        </div>
+      </div>
+      <button type="button" className="locked-overlay" onClick={onUnlock}>
+        <span className="locked-icon"><Icon name="lock" size={26} /></span>
+        <strong>{t('ghost.locked_title')}</strong>
+        <span className="small">{t('ghost.locked_hint')}</span>
+      </button>
+    </article>
+  );
+}
+
 function ActiveRaceCard({ race, onAction, busy }) {
   const { t } = useTranslation();
   const staging = race.status === 'staging';
@@ -84,7 +112,10 @@ function ActiveRaceCard({ race, onAction, busy }) {
           <h3>{race.routeName}</h3>
           <span className="muted small">{t('common.organizer')} : {race.organizerPseudo || t('common.organization')}</span>
         </div>
-        <Badge tone={staging ? 'warning' : 'live'}>{staging ? t('races.staging') : t('races.running')}</Badge>
+        <div className="badges">
+          {race.ghost && <Badge tone="ghost"><Icon name="ghost" size={12} />{t('ghost.badge')}</Badge>}
+          <Badge tone={staging ? 'warning' : 'live'}>{staging ? t('races.staging') : t('races.running')}</Badge>
+        </div>
       </header>
       {staging && race.isOrganizer && <p className="muted small">{t('races.staging_hint')}</p>}
       {race.live && race.live.length ? (
@@ -119,14 +150,15 @@ function ActiveRaceCard({ race, onAction, busy }) {
 
 export default function RacesPage() {
   const { t } = useTranslation();
-  const { mode, refreshKey, session, go } = useApp();
-  const list = useRpc('races:list', { mode }, [mode, refreshKey]);
+  const { refreshKey, session, go } = useApp();
+  const list = useRpc('races:list', {}, [refreshKey]);
   const [run, busy] = useAction();
   const [confirm, setConfirm] = useState(null);
+  const [unlocking, setUnlocking] = useState(null);
   useTicker(15000);
 
   const execute = async ({ name, race, success }) => {
-    await run(() => rpc(name, { mode, raceId: race.id }), success);
+    await run(() => rpc(name, { raceId: race.id }), success);
     setConfirm(null);
     list.reload();
   };
@@ -136,14 +168,13 @@ export default function RacesPage() {
     else execute({ name, race, success });
   };
 
-  if (list.error === 'banned') return <BannedNotice />;
   if (list.error === 'no_profile') {
     return <Empty icon="user" action={<Button icon="user" onClick={() => go('profile')}>{t('races.go_profile')}</Button>}>{t('races.need_profile')}</Empty>;
   }
   if (list.error) return <ErrorState code={list.error} onRetry={list.reload} />;
   if (!list.data) return <Loader />;
 
-  const needProfile = mode === 'legal' && !session.legal.profile;
+  const needProfile = !session.profile;
   const { races, active } = list.data;
 
   return (
@@ -166,11 +197,24 @@ export default function RacesPage() {
         </div>
       )}
       {races.length === 0 ? (
-        <Empty icon="flag">{t('races.empty')}<br /><span className="small">{mode === 'legal' && t('races.plan_hint')}</span></Empty>
+        <Empty icon="flag">{t('races.empty')}<br /><span className="small">{t('races.plan_hint')}</span></Empty>
       ) : (
         <div className="cards">
-          {races.map((r) => <RaceCard key={r.id} race={r} onAction={onAction} busy={busy} />)}
+          {races.map((r) => (r.locked
+            ? <LockedRaceCard key={r.id} onUnlock={() => setUnlocking(r.id)} />
+            : <RaceCard key={r.id} race={r} onAction={onAction} busy={busy} />))}
         </div>
+      )}
+
+      {unlocking && (
+        <PinModal
+          raceId={unlocking}
+          onClose={() => setUnlocking(null)}
+          onUnlocked={(race) => {
+            setUnlocking(null);
+            list.setData((d) => ({ ...d, races: d.races.map((r) => (r.id === race.id ? race : r)) }));
+          }}
+        />
       )}
 
       {confirm && (
